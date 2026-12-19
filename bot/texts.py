@@ -346,3 +346,22 @@ def manager_shift_closed(
     lines.append("")
     lines.append(f"{e('newspaper')} Детализация по товарам — в CSV-файле ниже")
     return "\n".join(lines)
+
+
+def _stock_lines(items) -> list[str]:
+    lines = []
+    for item in sorted(items, key=lambda value: (value.count, value.name.lower())):
+        name = item.name.strip() or f"Товар #{item.product_id}"
+        mark = e("red") if item.count <= 0 else e("burger")
+        lines.append(f"{mark} {h(name)} — осталось {h(max(item.count, 0))} шт.")
+    return lines
+
+
+def drink_stock_alert(items, threshold: int) -> str:
+    return "\n".join(
+        [
+            f"{e('warning')} Пора докупить напитки (остаток {h(threshold)} шт. или меньше):",
+            "",
+            *_stock_lines(items),
+        ]
+    )
