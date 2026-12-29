@@ -1,14 +1,20 @@
 from __future__ import annotations
 
 import calendar
-from dataclasses import dataclass
-from datetime import date, datetime
+from dataclasses import dataclass, replace
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from bot.emojis import e
 
 FIRST_HALF_LAST_DAY = 15
 SECOND_HALF_FIRST_DAY = 16
+
+# Months whose second half is paid out early: (year, month) -> last paid day.
+# Shifts opened after that day belong to the next month's first half.
+EARLY_SECOND_HALF_LAST_DAY = {
+    (2026, 12): 29,
+}
 
 
 @dataclass(frozen=True)
@@ -29,16 +35,34 @@ def last_day_of_month(day: date) -> int:
     return calendar.monthrange(day.year, day.month)[1]
 
 
+def second_half_last_day(day: date) -> int:
+    return EARLY_SECOND_HALF_LAST_DAY.get((day.year, day.month), last_day_of_month(day))
+
+
+def _first_half_start(year: int, month: int) -> date:
+    previous = date(year, month, 1) - timedelta(days=1)
+    return previous.replace(day=second_half_last_day(previous)) + timedelta(days=1)
+
+
+def _is_second_half_payout_day(day: date) -> bool:
+    previous = day - timedelta(days=1)
+    return previous.day == second_half_last_day(previous)
+
+
+def _is_early_payout_day(day: date) -> bool:
+    return day.day != 1 and _is_second_half_payout_day(day)
+
+
 def is_first_half_day(day: date) -> bool:
     return day.day < SECOND_HALF_FIRST_DAY
 
 
 def is_settlement_day(day: date) -> bool:
-    return day.day == 1 or day.day == SECOND_HALF_FIRST_DAY
+    return day.day == SECOND_HALF_FIRST_DAY or _is_second_half_payout_day(day)
 
 
 def is_half_month_closing_day(day: date) -> bool:
-    return day.day == FIRST_HALF_LAST_DAY or day.day == last_day_of_month(day)
+    return day.day == FIRST_HALF_LAST_DAY or day.day == second_half_last_day(day)
 
 
 def _next_month_first(day: date) -> date:
@@ -50,9 +74,10 @@ def _next_month_first(day: date) -> date:
 def _period_for_first_half(year: int, month: int, *, date_to: int | None = None) -> PayPeriod:
     last_to = date_to if date_to is not None else FIRST_HALF_LAST_DAY
     day = date(year, month, 1)
-    date_from = day.replace(day=1)
+    date_from = _first_half_start(year, month)
     date_end = day.replace(day=last_to)
-    half_label = f"1–15.{day.strftime('%m.%Y')}"
+    first = "1" if date_from == day else date_from.strftime("%d.%m")
+    half_label = f"{first}–15.{day.strftime('%m.%Y')}"
     return PayPeriod(
         date_from=date_from,
         date_to=date_end,
@@ -64,7 +89,7 @@ def _period_for_first_half(year: int, month: int, *, date_to: int | None = None)
 
 
 def _period_for_second_half(year: int, month: int, *, date_to: int | None = None) -> PayPeriod:
-    last = last_day_of_month(date(year, month, 1))
+    last = second_half_last_day(date(year, month, 1))
     last_to = date_to if date_to is not None else last
     day = date(year, month, 1)
     date_from = day.replace(day=SECOND_HALF_FIRST_DAY)
@@ -74,38 +99,48 @@ def _period_for_second_half(year: int, month: int, *, date_to: int | None = None
         date_from=date_from,
         date_to=date_end,
         title=f"{e('money_bag')} Зарплата за {half_label}",
-        next_payout=_next_month_first(day),
+        next_payout=day.replace(day=last) + timedelta(days=1),
         half_label=half_label,
         cycle_key=f"{year}-{month:02d}-h2",
     )
 
 
-def current_pay_period(today: date) -> PayPeriod:
+def unpaid_pay_period(today: date, *, settled: bool = False) -> PayPeriod:
+    """Period that still counts toward the live balance.
+
+    On a payout day, keep the just-finished half-month until settlement runs.
+    After that (or on other days) use the current half-month.
+    """
+    if is_settlement_day(today) and not settled:
+        if today.day == SECOND_HALF_FIRST_DAY:
+            return _period_for_first_half(today.year, today.month)
+        previous = today - timedelta(days=1)
+        return _period_for_second_half(previous.year, previous.month)
+    return _open_pay_period(today)
+
+
+def _open_pay_period(today: date) -> PayPeriod:
     if is_first_half_day(today):
         period = _period_for_first_half(today.year, today.month)
-        return PayPeriod(
-            date_from=period.date_from,
-            date_to=today,
-            title=period.title,
-            next_payout=period.next_payout,
-            half_label=period.half_label,
-            cycle_key=period.cycle_key,
-        )
-    period = _period_for_second_half(today.year, today.month)
-    return PayPeriod(
-        date_from=period.date_from,
-        date_to=today,
-        title=period.title,
-        next_payout=period.next_payout,
-        half_label=period.half_label,
-        cycle_key=period.cycle_key,
-    )
+    elif today.day > second_half_last_day(today):
+        next_month = _next_month_first(today)
+        period = _period_for_first_half(next_month.year, next_month.month)
+    else:
+        period = _period_for_second_half(today.year, today.month)
+    return replace(period, date_to=today)
+
+
+def current_pay_period(today: date) -> PayPeriod:
+    # On an early payout day the payroll must still show the period being paid.
+    if _is_early_payout_day(today):
+        return _period_for_second_half(today.year, today.month)
+    return _open_pay_period(today)
 
 
 def completed_pay_period(closing_day: date) -> PayPeriod | None:
     if closing_day.day == FIRST_HALF_LAST_DAY:
         return _period_for_first_half(closing_day.year, closing_day.month)
-    if closing_day.day == last_day_of_month(closing_day):
+    if closing_day.day == second_half_last_day(closing_day):
         return _period_for_second_half(closing_day.year, closing_day.month)
     return None
 
