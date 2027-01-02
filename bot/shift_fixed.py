@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from bot.config import Settings
@@ -9,12 +9,14 @@ from bot.langame_api import WorkingShift
 
 # Shifts starting before this hour (local) belong to previous club day.
 CLUB_DAY_ROLLOVER_HOUR = 10
-# Paid window is 15:00–03:00, and 15:00–08:00 on Friday and Saturday.
-# Opening earlier does not earn the time before 15:00.
+# Paid window is strictly 15:00–03:00; time outside it is not paid.
+# Friday and Saturday club days before NIGHT_PAY_ENDED_ON were paid until 08:00,
+# so recalculating an old shift keeps its amount.
 PAY_START_HOUR = 15
 WEEKDAY_CUTOFF_HOUR = 3
 WEEKEND_CUTOFF_HOUR = 8
 WEEKEND_CLUB_DAYS = (4, 5)  # Friday, Saturday
+NIGHT_PAY_ENDED_ON = date(2027, 1, 2)
 
 
 @dataclass(frozen=True)
@@ -53,8 +55,8 @@ def club_day_date(shift: WorkingShift, settings: Settings):
     return day
 
 
-def is_weekend_club_day(day) -> bool:
-    return day.weekday() in WEEKEND_CLUB_DAYS
+def has_night_pay(day) -> bool:
+    return day < NIGHT_PAY_ENDED_ON and day.weekday() in WEEKEND_CLUB_DAYS
 
 
 def shift_pay_start(day, tz: ZoneInfo) -> datetime:
@@ -62,13 +64,13 @@ def shift_pay_start(day, tz: ZoneInfo) -> datetime:
 
 
 def shift_pay_cutoff(day, tz: ZoneInfo) -> datetime:
-    hour = WEEKEND_CUTOFF_HOUR if is_weekend_club_day(day) else WEEKDAY_CUTOFF_HOUR
+    hour = WEEKEND_CUTOFF_HOUR if has_night_pay(day) else WEEKDAY_CUTOFF_HOUR
     morning = day + timedelta(days=1)
     return datetime(morning.year, morning.month, morning.day, hour, 0, tzinfo=tz)
 
 
 def club_day_hour_cap(day, settings: Settings) -> float:
-    extra = WEEKEND_CUTOFF_HOUR - WEEKDAY_CUTOFF_HOUR if is_weekend_club_day(day) else 0
+    extra = WEEKEND_CUTOFF_HOUR - WEEKDAY_CUTOFF_HOUR if has_night_pay(day) else 0
     return settings.shift_standard_hours + extra
 
 
@@ -78,7 +80,7 @@ def billable_shift_hours(
     *,
     until: datetime | None = None,
 ) -> float:
-    """Hours inside 15:00–03:00, or 15:00–08:00 on Friday and Saturday."""
+    """Hours inside the paid window of the shift's club day."""
     if shift.date_start is None:
         return 0.0
     day = club_day_date(shift, settings)
