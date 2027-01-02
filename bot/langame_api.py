@@ -187,6 +187,14 @@ class MoneyTransaction:
     counts_in_revenue_nal: bool = False
 
 
+@dataclass(frozen=True)
+class StockItem:
+    product_id: int
+    name: str
+    count: int
+    club_id: int
+
+
 class LangameClient:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -361,6 +369,37 @@ class LangameClient:
             )
         return transactions
 
+    def get_club_ids(self) -> list[int]:
+        ids: list[int] = []
+        for item in self._get_paginated("/clubs/list"):
+            club_id = int(item.get("id") or 0)
+            if club_id > 0 and str(item.get("active", 1)) != "0":
+                ids.append(club_id)
+        return ids
+
+    def get_active_product_ids(self) -> set[int]:
+        return {
+            int(item.get("id") or 0)
+            for item in self._get_paginated("/products/list")
+            if str(item.get("active", 1)) != "0"
+        }
+
+    def get_stock(self, club_id: int) -> list[StockItem]:
+        items: list[StockItem] = []
+        for item in self._get_paginated("/goods/list", {"club_id": club_id}):
+            product_id = int(item.get("id") or 0)
+            if product_id <= 0:
+                continue
+            items.append(
+                StockItem(
+                    product_id=product_id,
+                    name=str(item.get("name") or ""),
+                    count=int(_float(item.get("count"))),
+                    club_id=club_id,
+                )
+            )
+        return items
+
 
 def _float(value: Any) -> float:
     if value is None or value == "":
@@ -386,11 +425,12 @@ def _parse_datetime(value: Any) -> datetime | None:
 def sale_counts_as_bar(sale: ProductSale) -> bool:
     if sale.cancel != 0:
         return False
-    lowered = sale.product_name.lower()
-    for keyword in _non_bar_keywords():
-        if keyword in lowered:
-            return False
-    return True
+    return product_name_is_bar(sale.product_name)
+
+
+def product_name_is_bar(name: str) -> bool:
+    lowered = name.lower()
+    return not any(keyword in lowered for keyword in _non_bar_keywords())
 
 
 _NON_BAR_KEYWORDS_CACHE: tuple[str, ...] | None = None

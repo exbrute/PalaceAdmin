@@ -71,14 +71,17 @@ def _format_shift_time(value: datetime | None) -> str:
     return value.strftime("%d.%m.%Y %H:%M")
 
 
-async def notify_managers(context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+async def notify_managers(context: ContextTypes.DEFAULT_TYPE, text: str) -> int:
     settings: Settings = context.application.bot_data["settings"]
     storage: Storage = context.application.bot_data["storage"]
+    delivered = 0
     for telegram_id in list_manager_telegram_ids(settings, storage):
         try:
             await send_message(context, telegram_id, text)
+            delivered += 1
         except Exception as exc:
             logger.warning("Failed to notify manager %s: %s", telegram_id, exc)
+    return delivered
 
 
 async def notify_managers_document(

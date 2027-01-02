@@ -122,10 +122,6 @@ class Storage:
         )
         self._ensure_column("admin_links", "role", "TEXT NOT NULL DEFAULT 'admin'")
         self._ensure_column("fines", "telegram_id", "INTEGER")
-        self._ensure_column("shift_earnings", "worked_hours", "REAL NOT NULL DEFAULT 0")
-        self._ensure_column("shift_earnings", "fixed_work", "REAL NOT NULL DEFAULT 0")
-        self._ensure_column("shift_earnings", "fixed_cleaning", "REAL NOT NULL DEFAULT 0")
-        self._ensure_column("shift_earnings", "club_shift_key", "TEXT")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS shift_earnings (
@@ -143,6 +139,10 @@ class Storage:
             )
             """
         )
+        self._ensure_column("shift_earnings", "worked_hours", "REAL NOT NULL DEFAULT 0")
+        self._ensure_column("shift_earnings", "fixed_work", "REAL NOT NULL DEFAULT 0")
+        self._ensure_column("shift_earnings", "fixed_cleaning", "REAL NOT NULL DEFAULT 0")
+        self._ensure_column("shift_earnings", "club_shift_key", "TEXT")
         self._conn.execute(
             """
             CREATE TABLE IF NOT EXISTS balance_settlements (
@@ -193,7 +193,39 @@ class Storage:
             )
             """
         )
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS drink_stock_alerts (
+                product_id INTEGER PRIMARY KEY,
+                product_name TEXT NOT NULL,
+                stock_count INTEGER NOT NULL,
+                alerted_at TEXT NOT NULL
+            )
+            """
+        )
         self._migrate_fines_to_telegram_id()
+        self._conn.commit()
+
+    def list_drink_stock_alert_ids(self) -> set[int]:
+        rows = self._conn.execute("SELECT product_id FROM drink_stock_alerts").fetchall()
+        return {int(row["product_id"]) for row in rows}
+
+    def mark_drink_stock_alert(self, product_id: int, product_name: str, stock_count: int) -> None:
+        self._conn.execute(
+            """
+            INSERT INTO drink_stock_alerts (product_id, product_name, stock_count, alerted_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(product_id) DO UPDATE SET
+                product_name = excluded.product_name,
+                stock_count = excluded.stock_count,
+                alerted_at = excluded.alerted_at
+            """,
+            (product_id, product_name, stock_count, datetime.now().isoformat(timespec="seconds")),
+        )
+        self._conn.commit()
+
+    def clear_drink_stock_alert(self, product_id: int) -> None:
+        self._conn.execute("DELETE FROM drink_stock_alerts WHERE product_id = ?", (product_id,))
         self._conn.commit()
 
     def _migrate_fines_to_telegram_id(self) -> None:

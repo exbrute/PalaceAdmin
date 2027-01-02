@@ -25,6 +25,9 @@ class Settings:
     developer_telegram_ids: frozenset[int]
     settlement_timezone: str
     earnings_start_date: date | None
+    drink_alert_threshold: int = 8
+    drink_alerts_enabled: bool = True
+    langame_club_id: int = 0
 
 
 def _parse_date(raw: str) -> date | None:
@@ -68,4 +71,8 @@ def get_settings() -> Settings:
         developer_telegram_ids=_parse_id_set(os.getenv("DEVELOPER_TELEGRAM_IDS", "")),
         settlement_timezone=os.getenv("SETTLEMENT_TIMEZONE", "Europe/Moscow").strip(),
         earnings_start_date=_parse_date(os.getenv("EARNINGS_START_DATE", "")),
+        drink_alert_threshold=int(os.getenv("DRINK_ALERT_THRESHOLD", "8")),
+        drink_alerts_enabled=os.getenv("DRINK_ALERTS_ENABLED", "1").strip().lower()
+        not in ("0", "false", "no", "off"),
+        langame_club_id=int(os.getenv("LANGAME_CLUB_ID", "0") or 0),
     )

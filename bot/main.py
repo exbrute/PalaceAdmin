@@ -9,6 +9,7 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters
 
 from bot.bar_sales import poll_bar_sales
 from bot.config import get_settings
+from bot.drink_stock import poll_drink_stock
 from bot.handlers.manager import bar_percent, cancel_fine, remove_admin
 from bot.handlers.router import handle_button, handle_help, handle_start
 from bot.langame_api import LangameClient
@@ -44,6 +45,13 @@ async def post_init(application: Application) -> None:
         first=10,
         name="bar_sales_poll",
     )
+    if settings.drink_alerts_enabled:
+        application.job_queue.run_repeating(
+            poll_drink_stock,
+            interval=300,
+            first=30,
+            name="drink_stock_poll",
+        )
     logger.info(
         "Balance reset scheduled daily at %02d:%02d (%s), runs on 1st and 16th",
         SETTLEMENT_HOUR,
